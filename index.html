@@ -69,10 +69,12 @@ input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-r
     <label class="btn pri" for="file">Escolher planilha (.xlsx ou .csv)</label>
     <input type="file" id="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
     <p class="note" id="impMsg">A planilha fica só neste aparelho.</p>
+    <p class="note" style="margin:14px 0 8px">Não veio planilha hoje?</p>
+    <button id="bManual">Começar sem planilha: bipar e cadastrar</button>
   </div>
   <div class="map hide" id="mapBox"></div>
   <div class="steps">
-    <div><b>1</b>Importe a planilha do dia.</div>
+    <div><b>1</b>Importe a planilha do dia, ou bipe os pacotes e o app lê o endereço da etiqueta.</div>
     <div><b>2</b>Confira a ordem das ruas. Ajuste com ▲▼ se precisar; o app lembra para os próximos dias.</div>
     <div><b>3</b>Bipe cada pacote e escreva o número grande que aparece.</div>
   </div>
@@ -125,6 +127,11 @@ input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-r
 .scanbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
 .scanbtns .btn,.scanbtns button{min-height:58px;font-size:17px}
 #photo{display:none}
+.loadbar{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--pan);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-weight:700;flex-wrap:wrap}
+.add{border:3px solid var(--acc);border-radius:16px;padding:14px;margin:12px 0;display:grid;gap:10px}
+.add h3{font-size:20px}.add h3 small{font-size:14px;color:var(--mut);font-weight:500}
+.add label{display:grid;gap:3px;font-weight:700;font-size:14px}
+.add .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .cam{position:relative;border-radius:14px;overflow:hidden;background:#000;margin-bottom:12px}
 .cam video{width:100%;display:block;max-height:46vh;object-fit:cover}
 .cam i{position:absolute;left:8%;right:8%;top:42%;height:16%;border:3px solid var(--acc);border-radius:8px}
@@ -136,6 +143,7 @@ input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-r
 .hist div b{font-size:22px;font-weight:900;width:52px}
 </style>
 <main id="vBipar" class="wrap hide">
+  <div class="loadbar hide" id="loadBar"><span id="loadTxt"></span><button class="pri" id="bClose">Montar rota</button></div>
   <div class="res" id="res"><div class="big">–</div><div class="ad">Bipe o primeiro pacote</div><div class="sub">Use o código de barras com o número do pacote (o mesmo da planilha).</div></div>
   <div class="scanbtns">
     <button class="pri" id="bCam">Câmera ao vivo</button>
@@ -144,6 +152,17 @@ input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-r
   </div>
   <div class="cam hide" id="camBox"><video id="video" playsinline muted></video><i></i></div>
   <div id="sMsg"></div>
+  <form class="add hide" id="addF" autocomplete="off">
+    <h3>Novo pacote <small id="aCode"></small></h3>
+    <button type="button" class="pri" id="bOcr">Ler endereço da etiqueta</button>
+    <input type="file" id="ocrPhoto" accept="image/*" capture="environment" hidden>
+    <p class="note" id="aMsg">Aponte a câmera para o endereço do destinatário e toque no botão. Ou preencha: com o CEP o app completa a rua.</p>
+    <div class="row"><label>CEP<input id="aCep" inputmode="numeric" maxlength="9"></label><label>Número<input id="aNum" inputmode="numeric"></label></div>
+    <label>Rua<input id="aRua"></label>
+    <div class="row"><label>Bairro<input id="aBai"></label><label>Cidade<input id="aCid"></label></div>
+    <label>Complemento / referência<input id="aComp"></label>
+    <div class="row"><button type="button" id="aNo">Cancelar</button><button class="pri" type="submit">Salvar pacote</button></div>
+  </form>
   <div class="manual">
     <input id="man" inputmode="numeric" placeholder="Ou digite os últimos números do código (ex.: 3136)">
   </div>
@@ -168,7 +187,8 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let S=LS.get('rota.v1',null);
-let M=LS.get('rota.mem.v1',{});M.rank=M.rank||{};M.dir=M.dir||{};M.geo=M.geo||{};
+let M=LS.get('rota.mem.v1',{});if(S&&S.closed===undefined){S.closed=true;S.mode='file'}
+M.rank=M.rank||{};M.dir=M.dir||{};M.geo=M.geo||{};
 const save=()=>{LS.set('rota.v1',S);LS.set('rota.mem.v1',M)};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -205,14 +225,11 @@ function parseAddr(raw){
 }
 
 /* ---------- montar rota ---------- */
-function build(rows,map,fileName){
-  const pk=[],seen=new Set();
-  for(const r of rows){
-    const id=String(r[map.id]??'').trim().toUpperCase();
-    if(!id||seen.has(id))continue;seen.add(id);
-    const raw=String(r[map.addr]??'').trim();const p=parseAddr(raw);
-    pk.push({id,raw,cep:String(r[map.cep]??'').replace(/\D/g,''),area:String(r[map.area]??'').trim(),city:String(r[map.city]??'').trim(),street:p.street,num:p.num,numN:p.num?parseInt(p.num,10):1e9,compl:p.compl,nk:normStreet(p.street)});
-  }
+function mkPk(id,raw,cep,area,city,extra){
+  const p=parseAddr(raw);
+  return{id,raw,cep:String(cep??'').replace(/\D/g,''),area:String(area??'').trim(),city:String(city??'').trim(),street:p.street,num:p.num,numN:p.num?parseInt(p.num,10):1e9,compl:p.compl,nk:normStreet(p.street),extra:!!extra};
+}
+function group(pk){
   const par={};const f=x=>par[x]===x?x:(par[x]=f(par[x]));
   const add=x=>{if(par[x]===undefined)par[x]=x};
   const un=(a,b)=>{add(a);add(b);par[f(a)]=f(b)};
@@ -220,7 +237,7 @@ function build(rows,map,fileName){
   pk.forEach(p=>{add(nid(p));if(p.cep.length===8&&!p.cep.endsWith('000'))un(nid(p),'c:'+p.cep)});
   const groups={};
   pk.forEach(p=>{const g=f(nid(p));(groups[g]=groups[g]||[]).push(p)});
-  const streets=Object.values(groups).map(list=>{
+  return Object.values(groups).map(list=>{
     const cnt={};list.forEach(p=>{cnt[p.street]=(cnt[p.street]||0)+1});
     const caps=x=>(x.match(/[A-ZÀ-Ý]/g)||[]).length;
     const name=pretty(Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||caps(b)-caps(a)||a.length-b.length)[0]||'Sem rua');
@@ -230,8 +247,43 @@ function build(rows,map,fileName){
     list.forEach(p=>{const sk=key+'|'+(p.num?p.numN:'sn:'+normStreet(p.raw));(stops[sk]=stops[sk]||{k:sk,num:p.num,numN:p.numN,pk:[]}).pk.push(p.id);p.sk=sk;p.key=key});
     return{key,name,city:list[0].city,ceps:[...new Set(list.map(p=>p.cep).filter(Boolean))],stops:Object.values(stops)};
   });
-  S={file:fileName,at:Date.now(),pk,streets,order:[],scanned:{},done:{},locked:false};
+}
+function build(rows,map,fileName){
+  const pk=[],seen=new Set();
+  for(const r of rows){
+    const id=String(r[map.id]??'').trim().toUpperCase();
+    if(!id||seen.has(id))continue;seen.add(id);
+    pk.push(mkPk(id,String(r[map.addr]??'').trim(),r[map.cep],r[map.area],r[map.city]));
+  }
+  const streets=group(pk);
+  S={file:fileName,at:Date.now(),pk,streets,order:[],scanned:{},done:{},locked:false,mode:'file',closed:true};
   S.order=defaultOrder(streets.map(s=>s.key));
+  learnPat(pk.map(p=>p.id));
+}
+function startManual(){
+  const d=new Date();
+  S={file:'Sem planilha '+d.toLocaleDateString('pt-BR'),at:Date.now(),pk:[],streets:[],order:[],scanned:{},done:{},locked:false,mode:'manual',closed:false};
+  save();
+}
+/* acrescenta um pacote e reagrupa, mantendo a ordem atual das ruas */
+function addPkg(p){
+  S.pk.push(p);
+  const old=S.order.slice();S.streets=group(S.pk);const m=SK();
+  const keep=old.filter(k=>m[k]).map(k=>m[k]);
+  const fresh=S.streets.filter(x=>!old.includes(x.key));
+  const known=fresh.filter(x=>rankOf(x)!=null);
+  let list=keep;
+  if(!keep.length&&known.length)list=known.sort((a,b)=>rankOf(a)-rankOf(b));
+  S.order=attach(list,fresh.filter(x=>!list.includes(x))).map(x=>x.key);
+  learnPat([p.id]);save();
+}
+/* formato dos códigos de pacote (tamanho + só números?) para ignorar os outros códigos da etiqueta */
+const patOf=c=>c.length+':'+(/^\d+$/.test(c)?'d':'a');
+function learnPat(ids){M.pat=M.pat||{};ids.forEach(c=>{M.pat[patOf(c)]=1});save()}
+function looksLikePkg(c){
+  if(c.length<8||c.length>30||/^\d{44}$/.test(c))return false;
+  const ps=M.pat&&Object.keys(M.pat);
+  return !ps||!ps.length||!!M.pat[patOf(c)];
 }
 const SK=()=>Object.fromEntries(S.streets.map(s=>[s.key,s]));
 const cepN=s=>{const v=s.ceps.map(Number).filter(Boolean);return v.length?Math.min(...v):1e9};
@@ -258,14 +310,20 @@ function compute(){
   S.pk.forEach(p=>{PK[p.id]=p});
   S.order.forEach(k=>{const s=m[k];const d=dirOf(s);
     const st=[...s.stops].sort((a,b)=>(a.numN===1e9)-(b.numN===1e9)||d*(a.numN-b.numN));
-    st.forEach(x=>{NUM[x.k]=++n});ORD.push({s,st});
+    ORD.push({s,st});
   });
+  const isX=x=>x.pk.every(id=>PK[id].extra);
+  ORD.forEach(o=>o.st.forEach(x=>{if(!isX(x))NUM[x.k]=++n}));
+  ORD.forEach(o=>o.st.forEach(x=>{if(isX(x))NUM[x.k]=++n}));
 }
 
 /* ---------- tela ---------- */
 let view='rota';
 function show(v){
   view=v;const has=!!S;
+  const ld=has&&S.mode==='manual'&&!S.closed;
+  $('#loadBar').classList.toggle('hide',!ld);
+  if(ld)$('#loadTxt').textContent=`Carregando sem planilha: ${S.pk.length} pacote${S.pk.length===1?'':'s'}`;
   $('#vImport').classList.toggle('hide',has);
   $('#tabs').classList.toggle('hide',!has);
   $('#vRota').classList.toggle('hide',!has||v!=='rota');
@@ -429,11 +487,21 @@ let ac=null;
 function beep(kind){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=kind==='ok'?1250:kind==='dup'?650:240;g.gain.value=.18;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+(kind==='ok'?.12:.4))}catch(e){}if(navigator.vibrate)navigator.vibrate(kind==='ok'?60:[80,60,80])}
 const HIST=[];
 function sMsg(t){$('#sMsg').innerHTML=t?`<div class="msg">${esc(t)}</div>`:''}
-function onScan(raw){
+function onScan(raw,src){
+  if(addOpen)return true;
   const code=String(raw).trim().toUpperCase().replace(/\s+/g,'');
   let p=PK[code];
   if(!p&&code.length<=26)p=S.pk.find(z=>z.id.length>=8&&code.includes(z.id));
-  if(!p)return false;
+  if(!p){
+    if(src==='live'&&!looksLikePkg(code))return false;
+    if(code.length<4)return false;
+    openAdd(code);return true;
+  }
+  if(!S.closed){
+    const r=$('#res');r.className='res dup';
+    r.innerHTML=`<div class="big" style="font-size:64px">Já cadastrado</div><div class="ad">${esc(p.street)}, ${esc(p.num||'s/nº')}</div><div class="sub">Código ${esc(p.id)}. Quando terminar de carregar, toque em "Montar rota".</div>`;
+    beep('dup');return true;
+  }
   const dup=!!S.scanned[p.id];
   if(!dup){S.scanned[p.id]=Date.now();S.locked=true;save()}
   const s=SK()[p.key],st=s.stops.find(x=>x.k===p.sk),n=NUM[p.sk];
@@ -469,7 +537,7 @@ async function startCam(){
     await reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}},$('#video'),res=>{
       if(!res)return;const t=res.getText(),now=Date.now();
       if(t===last.t&&now-last.at<4000)return;last={t,at:now};
-      if(!onScan(t))sMsg('Li outro código da etiqueta ('+t.slice(0,18)+'…). Mire no código do número do pacote.');
+      if(!onScan(t,'live'))sMsg('Li outro código da etiqueta ('+t.slice(0,18)+'…). Mire no código do número do pacote.');
     });
     try{wl=await navigator.wakeLock?.request('screen')}catch(e){}
   }catch(e){
@@ -488,7 +556,7 @@ async function decodePhoto(file){
   const rd=new ZXing.MultiFormatReader();rd.setHints(hints());
   const found=[];
   const tryC=c=>{try{const r=rd.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c))));const t=r.getText();if(!found.includes(t))found.push(t)}catch(e){}};
-  const hit=()=>found.find(t=>{const c=t.trim().toUpperCase().replace(/\s+/g,'');return PK[c]||(c.length<=26&&S.pk.some(z=>z.id.length>=8&&c.includes(z.id)))});
+  const hit=()=>found.find(t=>{const c=t.trim().toUpperCase().replace(/\s+/g,'');return PK[c]||(c.length<=26&&S.pk.some(z=>z.id.length>=8&&c.includes(z.id)))||(S.mode==='manual'&&M.pat&&Object.keys(M.pat).length&&looksLikePkg(c))});
   const crop=(src,x,y,w,h,rot)=>{const c=document.createElement('canvas');c.width=rot?h:w;c.height=rot?w:h;const g=c.getContext('2d');if(rot){g.translate(h,0);g.rotate(Math.PI/2)}g.drawImage(src,x,y,w,h,0,0,w,h);return c};
   const rotC=(src,deg)=>{const r=deg*Math.PI/180,c=document.createElement('canvas');c.width=src.width;c.height=src.height;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.translate(c.width/2,c.height/2);g.rotate(r);g.drawImage(src,-src.width/2,-src.height/2);return c};
   for(const d of[0,-5,5,-10,10]){tryC(d?rotC(cv,d):cv);if(hit())return{t:hit(),found};await sleep(0)}
@@ -509,7 +577,9 @@ $('#photo').addEventListener('change',async e=>{
   if(!window.ZXing){sMsg('O leitor de código não carregou. Confira a internet e abra de novo.');return}
   sMsg('Lendo a foto…');
   try{const r=await decodePhoto(f);
-    if(r.t){onScan(r.t)}
+    const cand=r.found.find(c=>looksLikePkg(c.trim().toUpperCase().replace(/\s+/g,'')));
+    if(r.t){onScan(r.t,'photo')}
+    else if(cand){onScan(cand,'photo')}
     else if(r.found.length){notFound(r.found[0]);sMsg('Li '+r.found.length+' código(s), mas nenhum é da planilha. Tente de novo mais perto do código do pacote, ou digite os números.')}
     else{sMsg('Não consegui ler o código. Chegue mais perto, com a etiqueta reta e sem reflexo, ou digite os últimos números.')}
   }catch(err){sMsg('Não consegui abrir a foto. Tente de novo.')}
@@ -532,8 +602,116 @@ document.addEventListener('keydown',e=>{
   if(e.key.length===1)kb+=e.key;
 });
 
+/* ---------- cadastro de pacote (sem planilha ou fora da planilha) ---------- */
+let addOpen=false,addCode='';
+const F=id=>$('#'+id);
+function openAdd(code){
+  addOpen=true;addCode=code;
+  F('aCode').textContent=code;
+  ['aCep','aNum','aRua','aBai','aComp'].forEach(i=>F(i).value='');
+  F('aCid').value=M.lastCity||'';
+  F('aMsg').textContent=reader?'Aponte a câmera para o endereço do destinatário e toque em "Ler endereço da etiqueta". Ou preencha: com o CEP o app completa a rua.':'Toque em "Ler endereço da etiqueta" e tire uma foto do endereço do destinatário. Ou preencha: com o CEP o app completa a rua.';
+  F('addF').classList.remove('hide');beep('dup');
+  const r=$('#res');r.className='res';r.innerHTML=`<div class="big" style="font-size:56px">Pacote novo</div><div class="sub">Código ${esc(code)}${S.mode==='file'?' não está na planilha.':''}</div>`;
+  F('addF').scrollIntoView({block:'start',behavior:'smooth'});
+}
+function closeAdd(){addOpen=false;F('addF').classList.add('hide');last={t:addCode,at:Date.now()}}
+F('aNo').addEventListener('click',closeAdd);
+async function viaCep(cep){
+  cep=String(cep).replace(/\D/g,'');if(cep.length!==8)return null;
+  try{const r=await fetch(`https://viacep.com.br/ws/${cep}/json/`);const j=await r.json();return j&&!j.erro?j:null}catch(e){return null}
+}
+F('aCep').addEventListener('input',async e=>{
+  const c=e.target.value.replace(/\D/g,'');if(c.length!==8)return;
+  const j=await viaCep(c);if(!j)return;
+  if(j.logradouro)F('aRua').value=j.logradouro;if(j.bairro)F('aBai').value=j.bairro;if(j.localidade)F('aCid').value=j.localidade;
+  if(!F('aNum').value)F('aNum').focus();
+});
+F('addF').addEventListener('submit',e=>{
+  e.preventDefault();
+  const rua=F('aRua').value.trim(),num=F('aNum').value.trim(),comp=F('aComp').value.trim();
+  if(!rua){F('aMsg').textContent='Falta a rua. Digite o CEP ou a rua.';F('aRua').focus();return}
+  const p=mkPk(addCode,`${rua} ${num} ${comp}`,F('aCep').value,F('aBai').value,F('aCid').value,S.closed&&S.locked);
+  p.street=rua;p.num=num||null;p.numN=num?parseInt(num,10)||1e9:1e9;p.compl=comp;p.nk=normStreet(rua);p.raw=`${rua}, ${num||'s/nº'}${comp?' '+comp:''}`;
+  if(p.city)M.lastCity=p.city;
+  addPkg(p);closeAdd();compute();
+  if(S.closed){onScan(p.id,'man')}
+  else{
+    const r=$('#res');r.className='res ok';
+    r.innerHTML=`<div class="big" style="font-size:64px">Cadastrado</div><div class="ad">${esc(rua)}, ${esc(num||'s/nº')}</div><div class="sub">${S.pk.length} pacote${S.pk.length>1?'s':''} carregado${S.pk.length>1?'s':''}. Bipe o próximo.</div>`;
+    beep('ok');
+  }
+  show('bipar');window.scrollTo({top:0,behavior:'smooth'});
+});
+
+/* OCR do endereço da etiqueta */
+let tw=null;
+function loadScript(src){return new Promise((ok,no)=>{const sc=document.createElement('script');sc.src=src;sc.onload=ok;sc.onerror=no;document.head.appendChild(sc)})}
+async function ocrCanvas(cv){
+  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  if(!tw){F('aMsg').textContent='Preparando o leitor de texto (só na primeira vez, pode levar uns segundos)…';tw=await Tesseract.createWorker('por')}
+  F('aMsg').textContent='Lendo o endereço…';
+  const sc=Math.min(2,2000/cv.width),c=document.createElement('canvas');c.width=Math.round(cv.width*sc);c.height=Math.round(cv.height*sc);
+  const g=c.getContext('2d');g.filter='grayscale(1) contrast(1.4)';g.drawImage(cv,0,0,c.width,c.height);
+  const{data}=await tw.recognize(c);return data.text||'';
+}
+const ST=/\b(rua|r\.|av\.?|avenida|travessa|tv\.?|viela|passagem|estrada|alameda|rodovia|pra[cç]a)\s+[^\n]+/i;
+async function fillFromText(text){
+  const flat=text.replace(/[|]/g,' ');
+  const ceps=[...flat.matchAll(/(?<!\d)(\d{5})\s?[-.]?\s?(\d{3})(?!\d)/g)].map(m=>m[1]+m[2]);
+  const lowT=deacc(flat.toLowerCase());
+  let best=null,bs=-1;
+  for(const c of [...new Set(ceps)].slice(-4)){
+    const j=await viaCep(c);if(!j)continue;
+    const words=deacc((j.logradouro||'').toLowerCase()).split(/\s+/).filter(w=>w.length>3);
+    const sc=words.filter(w=>lowT.includes(w)).length;
+    if(sc>bs){bs=sc;best={cep:c,j,words}}
+  }
+  let num='',comp='',rua='';
+  if(best){
+    F('aCep').value=best.cep.replace(/(\d{5})(\d{3})/,'$1-$2');
+    if(best.j.logradouro)rua=best.j.logradouro;if(best.j.bairro)F('aBai').value=best.j.bairro;if(best.j.localidade)F('aCid').value=best.j.localidade;
+    const w=best.words.sort((a,b)=>b.length-a.length)[0];
+    const at=w?lowT.indexOf(w):-1;
+    if(at>=0){const m=lowT.slice(at).match(/^[^\d\n]{0,60}?[\s,º°n.]+(\d{1,5})\b([^\n]{0,40})/);if(m){num=m[1];comp=flat.slice(at).match(/^[^\d\n]{0,60}?[\s,º°n.]+\d{1,5}\b([^\n]{0,40})/)?.[1]||''}}
+  }else if(ceps.length){F('aCep').value=ceps[ceps.length-1].replace(/(\d{5})(\d{3})/,'$1-$2')}
+  if(!rua||!num){
+    const m=flat.match(ST);
+    if(m){const pa=parseAddr(m[0].replace(/,/g,' , '));if(!rua)rua=pa.street;if(!num&&pa.num){num=pa.num;comp=pa.compl}}
+  }
+  if(rua)F('aRua').value=rua;if(num)F('aNum').value=num;
+  comp=comp.replace(/^[\s,\-]+/,'').replace(/\b\d{5}-?\d{3}\b.*$/,'').trim();if(comp)F('aComp').value=comp;
+  F('aMsg').textContent=rua&&num?'Confira o endereço e toque em "Salvar pacote".':rua?'Achei a rua. Confira e digite o número.':'Não consegui ler o endereço direito. Digite o CEP e o número.';
+  if(!num)F('aNum').focus();
+}
+async function ocrFrom(cv){
+  try{const t=await ocrCanvas(cv);await fillFromText(t)}
+  catch(e){F('aMsg').textContent='O leitor de texto não abriu aqui. Digite o CEP e o número (o teclado do iPhone também aceita ditado pelo microfone).'}
+}
+F('bOcr').addEventListener('click',()=>{
+  const v=$('#video');
+  if(reader&&v.videoWidth){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);ocrFrom(c)}
+  else F('ocrPhoto').click();
+});
+F('ocrPhoto').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const img=await createImageBitmap(f,{imageOrientation:'from-image'}).catch(()=>createImageBitmap(f));
+  const c=document.createElement('canvas');c.width=img.width;c.height=img.height;c.getContext('2d').drawImage(img,0,0);ocrFrom(c);
+});
+
+$('#bManual').addEventListener('click',()=>{
+  startManual();show('bipar');
+  const r=$('#res');r.className='res';r.innerHTML='<div class="big" style="font-size:56px">Bipe o 1º pacote</div><div class="sub">Cada pacote novo abre um cadastro rápido: o app lê o endereço da etiqueta e você confere. No fim, toque em "Montar rota".</div>';
+});
+$('#bClose').addEventListener('click',async()=>{
+  if(!S.pk.length){sMsg('Bipe pelo menos um pacote antes.');return}
+  if(!(await ask(`Montar a rota com ${S.pk.length} pacotes? Depois, bipe cada pacote de novo para ver o número da parada.`,{ok:'Montar rota'})))return;
+  S.closed=true;save();show('rota');
+  rMsg('Rota montada. Confira a ordem das ruas (▲▼ ou "Ordenar ruas pelo mapa") e depois vá em Bipar e passe os pacotes de novo para ver o número de cada um.');
+});
+
 document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.v)));
-show('rota');
+show(S&&S.mode==='manual'&&!S.closed?'bipar':'rota');
 }
 </script>
 </body>
