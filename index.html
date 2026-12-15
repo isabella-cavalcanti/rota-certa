@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rota Certa</title>
+<meta name="claude:search" content="Aplicativo para entregador de pacotes: importa a planilha de entregas do dia, agrupa os pacotes por rua, ordena as casas da menor para a maior numeração e dá um número de parada para cada pacote. Na bipagem, lê o código de barras da etiqueta e mostra o número em tamanho grande para escrever no pacote. Parecido com planejadores de rota como Circuit ou Spoke.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ff5a1f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111315);--ink:light-dark(#15171a,#f1f2f3);--mut:light-dark(#5d636b,#a3a9b1);--pan:light-dark(#f2f3f5,#1c1f23);--line:light-dark(#dfe2e6,#2c3036);--acc:#ff5a1f;--ok:light-dark(#12813a,#3ccf6e);--bad:light-dark(#c62828,#ff6b6b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.05;margin:0}
+button,.btn{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:10px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+button.pri,.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,select{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.wrap{max-width:820px;margin:0 auto;padding:0 16px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--acc);color:#fff;position:sticky;top:0;z-index:5}
+.top .wrap{display:flex;align-items:center;gap:12px;min-height:60px;flex-wrap:wrap;padding-block:8px}
+.top h1{font-size:26px;font-weight:900;letter-spacing:-.5px}
+.top h1{flex:1}.top .meta{font-size:14px;opacity:.9;order:3;flex-basis:100%}
+.tabs{display:flex;gap:6px}
+.tabs button{border-color:#fff;background:transparent;color:#fff;min-width:84px}
+.tabs button[aria-selected=true]{background:#fff;color:var(--acc)}
+.bar{height:6px;background:rgba(255,255,255,.35)}.bar i{display:block;height:100%;background:#fff;width:0}
+</style>
+<header class="top">
+  <div class="wrap">
+    <h1>Rota Certa</h1>
+    <div class="meta" id="meta">Planilha → rota → bipagem</div>
+    <nav class="tabs hide" id="tabs">
+      <button data-v="rota" aria-selected="true">Rota</button>
+      <button data-v="bipar" aria-selected="false">Bipar</button>
+    </nav>
+  </div>
+  <div class="bar"><i id="barFill"></i></div>
+</header>
+
+<style>
+#vImport{padding-block:28px 48px}
+#vImport h2{font-size:clamp(32px,7vw,48px);font-weight:900;max-width:14ch}
+.drop{margin-top:22px;border:3px dashed var(--acc);border-radius:16px;padding:28px 18px;text-align:center;background:var(--pan)}
+.drop input{display:none}
+.drop .btn{font-size:19px;min-height:56px;padding:0 26px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin-top:22px}
+.steps div{background:var(--pan);border-radius:14px;padding:16px}
+.steps b{display:block;font-size:40px;font-weight:900;color:var(--acc);line-height:1}
+.map{margin-top:20px;background:var(--pan);border-radius:14px;padding:16px;display:grid;gap:10px}
+.map label{display:grid;gap:4px;font-weight:700;font-size:14px}
+.note{font-size:14px;color:var(--mut)}
+</style>
+<main id="vImport" class="wrap">
+  <h2>Sua rota pronta antes de sair do galpão</h2>
+  <p class="note">Carregue a planilha que a empresa manda. O app junta os pacotes por rua, numera do menor para o maior número de casa e, na bipagem, mostra o número da parada em tamanho grande.</p>
+  <div class="drop">
+    <label class="btn pri" for="file">Escolher planilha (.xlsx ou .csv)</label>
+    <input type="file" id="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+    <p class="note" id="impMsg">A planilha fica só neste aparelho.</p>
+  </div>
+  <div class="map hide" id="mapBox"></div>
+  <div class="steps">
+    <div><b>1</b>Importe a planilha do dia.</div>
+    <div><b>2</b>Confira a ordem das ruas. Ajuste com ▲▼ se precisar; o app lembra para os próximos dias.</div>
+    <div><b>3</b>Bipe cada pacote e escreva o número grande que aparece.</div>
+  </div>
+</main>
+
+<style>
+#vRota{padding-block:16px 60px}
+.sum{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sum .k{font-size:15px;color:var(--mut)}.sum .k b{font-size:28px;color:var(--ink);font-weight:900;display:block;line-height:1}
+.sum .k{padding-right:14px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.msg{background:var(--pan);border-left:5px solid var(--acc);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:15px}
+.street{border:2px solid var(--line);border-radius:14px;margin:12px 0;overflow:hidden}
+.street>header{display:flex;gap:10px;align-items:center;padding:10px 10px 10px 14px;background:var(--pan);flex-wrap:wrap}
+.street h3{font-size:18px;font-weight:900;flex:1 1 180px}
+.street h3 small{display:block;font-size:13px;font-weight:500;color:var(--mut);margin-top:3px}
+.ctl{display:flex;gap:6px}.ctl button{padding:0 12px;border-width:2px;border-color:var(--line)}
+.street ol{list-style:none;margin:0;padding:0}
+.stop{display:flex;gap:12px;align-items:center;padding:10px 10px 10px 14px;border-top:1px solid var(--line)}
+.stop .n{flex:none;width:54px;height:54px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:900;font-size:24px;display:grid;place-items:center}
+.stop .i{flex:1}.stop .i b{font-size:20px;font-weight:900}.stop .i span{color:var(--mut);font-size:14px;display:block;overflow-wrap:anywhere}
+.stop .go{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.stop .go a,.stop .go button{min-height:44px;padding:0 10px;font-size:14px;border-color:var(--line)}
+.stop.done{opacity:.45}.stop.done .n{background:var(--ok)}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:6px;background:var(--acc);color:#fff;vertical-align:2px}
+.tag.ok{background:var(--ok)}
+@media(max-width:560px){.stop{flex-wrap:wrap}.stop .go{width:100%;justify-content:flex-start;padding-left:66px}}
+</style>
+<main id="vRota" class="wrap hide">
+  <div class="sum" id="sum"></div>
+  <div class="acts">
+    <button id="bMapa">Ordenar ruas pelo mapa</button>
+    <button id="bCopy">Copiar lista</button>
+    <input id="q" type="search" placeholder="Procurar rua, número ou código" style="flex:1 1 220px;width:auto">
+    <button id="bNova">Nova planilha</button>
+  </div>
+  <div id="rMsg"></div>
+  <div id="streets"></div>
+</main>
+
+<style>
+#vBipar{padding-block:16px 60px}
+.res{border-radius:18px;padding:18px;text-align:center;background:var(--pan);min-height:250px;display:grid;place-content:center;gap:4px}
+.res .big{font-size:clamp(110px,34vw,200px);font-weight:900;line-height:.9;letter-spacing:-4px}
+.res .ad{font-size:20px;font-weight:700}
+.res .sub{font-size:15px;color:var(--mut)}
+.res.ok{background:var(--ok);color:#fff}.res.ok .sub{color:#fff;opacity:.9}
+.res.dup{background:#f2b400;color:#15171a}.res.dup .sub{color:#15171a}
+.res.bad{background:var(--bad);color:#fff}.res.bad .sub{color:#fff}
+.scanbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.scanbtns .btn,.scanbtns button{min-height:58px;font-size:17px}
+#photo{display:none}
+.cam{position:relative;border-radius:14px;overflow:hidden;background:#000;margin-bottom:12px}
+.cam video{width:100%;display:block;max-height:46vh;object-fit:cover}
+.cam i{position:absolute;left:8%;right:8%;top:42%;height:16%;border:3px solid var(--acc);border-radius:8px}
+.manual{display:flex;gap:8px}
+.hits{display:grid;gap:6px;margin-top:8px}
+.hits button{justify-content:space-between;border-color:var(--line);font-weight:500}
+.hist{margin-top:18px}.hist h3{font-size:16px;margin-bottom:6px}
+.hist div{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.hist div b{font-size:22px;font-weight:900;width:52px}
+</style>
+<main id="vBipar" class="wrap hide">
+  <div class="res" id="res"><div class="big">–</div><div class="ad">Bipe o primeiro pacote</div><div class="sub">Use o código de barras com o número do pacote (o mesmo da planilha).</div></div>
+  <div class="scanbtns">
+    <button class="pri" id="bCam">Câmera ao vivo</button>
+    <label class="btn" for="photo">Tirar foto da etiqueta</label>
+    <input type="file" id="photo" accept="image/*" capture="environment">
+  </div>
+  <div class="cam hide" id="camBox"><video id="video" playsinline muted></video><i></i></div>
+  <div id="sMsg"></div>
+  <div class="manual">
+    <input id="man" inputmode="numeric" placeholder="Ou digite os últimos números do código (ex.: 3136)">
+  </div>
+  <div class="hits" id="hits"></div>
+  <div class="hist" id="hist"></div>
+</main>
+
+<style>
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px;z-index:20}
+.dlg>div{background:var(--bg);border-radius:16px;padding:20px;max-width:440px;width:100%}
+.dlg p{margin:0 0 16px;font-size:17px}
+.dlg nav{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.dlg textarea{width:100%;height:220px;font:14px/1.4 system-ui;margin-bottom:12px;border-radius:10px;border:2px solid var(--line);background:var(--pan);color:var(--ink);padding:8px}
+</style>
+<div class="dlg hide" id="dlg"><div><p id="dlgT"></p><textarea id="dlgX" class="hide" readonly></textarea><nav><button id="dlgNo">Cancelar</button><button class="pri" id="dlgOk">Continuar</button></nav></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let S=LS.get('rota.v1',null);
+let M=LS.get('rota.mem.v1',{});M.rank=M.rank||{};M.dir=M.dir||{};M.geo=M.geo||{};
+const save=()=>{LS.set('rota.v1',S);LS.set('rota.mem.v1',M)};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- endereço ---------- */
+const deacc=s=>String(s).normalize('NFD').replace(/[̀-ͯ]/g,'');
+const TYPES={r:'rua',av:'avenida',tv:'travessa',trav:'travessa',al:'alameda',est:'estrada',pc:'praca',pca:'praca',psg:'passagem',vl:'viela'};
+const FILL=new Set(['casa','cs','apto','ap','apt','apartamento','bloco','bl','n','no','numero','num','lote','lt','fundos','sobrado','sn']);
+const CONN=new Set(['de','da','do','dos','das','e']);
+const low=x=>deacc(x.toLowerCase()).replace(/[^a-z0-9]/g,'');
+function normStreet(s){
+  let t=deacc(String(s).toLowerCase()).replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(Boolean);
+  if(t.length&&TYPES[t[0]])t[0]=TYPES[t[0]];
+  while(t.length>1&&FILL.has(t[t.length-1]))t.pop();
+  return t.join(' ');
+}
+function tidy(street){
+  let t=street.split(' ').filter(x=>x&&x!==','&&x!=='-');
+  while(t.length>1&&FILL.has(low(t[t.length-1])))t.pop();
+  return t.join(' ').replace(/[,\-\s]+$/,'');
+}
+function parseAddr(raw){
+  const a=String(raw||'').replace(/\s+/g,' ').trim();
+  const m0=a.match(/^n\s*[°º]\s*(\d+)[\s,]*(.+)$/i);
+  if(m0){const rest=m0[2];const st=rest.split(/\s+-\s+|,/)[0];return{street:tidy(st),num:m0[1],compl:rest.slice(st.length).replace(/^[\s,\-]+/,'')}}
+  const tk=a.replace(/,/g,' , ').split(' ').filter(Boolean);
+  for(let i=1;i<tk.length;i++){
+    if(!/^\d+[a-z]?$/i.test(tk[i]))continue;
+    const name=tk.slice(0,i).filter(x=>x!==','&&x!=='-'&&!FILL.has(low(x)));
+    if(name.length<2||CONN.has((tk[i+1]||'').toLowerCase()))continue;
+    return{street:tidy(tk.slice(0,i).join(' ')),num:tk[i],compl:tk.slice(i+1).join(' ').replace(/ ,/g,',').replace(/^[\s,\-]+/,'')};
+  }
+  const st=a.split(/,|\s-\s/)[0];
+  return{street:tidy(st),num:null,compl:a.slice(st.length).replace(/^[\s,\-]+/,'')};
+}
+
+/* ---------- montar rota ---------- */
+function build(rows,map,fileName){
+  const pk=[],seen=new Set();
+  for(const r of rows){
+    const id=String(r[map.id]??'').trim().toUpperCase();
+    if(!id||seen.has(id))continue;seen.add(id);
+    const raw=String(r[map.addr]??'').trim();const p=parseAddr(raw);
+    pk.push({id,raw,cep:String(r[map.cep]??'').replace(/\D/g,''),area:String(r[map.area]??'').trim(),city:String(r[map.city]??'').trim(),street:p.street,num:p.num,numN:p.num?parseInt(p.num,10):1e9,compl:p.compl,nk:normStreet(p.street)});
+  }
+  const par={};const f=x=>par[x]===x?x:(par[x]=f(par[x]));
+  const add=x=>{if(par[x]===undefined)par[x]=x};
+  const un=(a,b)=>{add(a);add(b);par[f(a)]=f(b)};
+  const nid=p=>'n:'+p.nk+'|'+p.cep.slice(0,5);
+  pk.forEach(p=>{add(nid(p));if(p.cep.length===8&&!p.cep.endsWith('000'))un(nid(p),'c:'+p.cep)});
+  const groups={};
+  pk.forEach(p=>{const g=f(nid(p));(groups[g]=groups[g]||[]).push(p)});
+  const streets=Object.values(groups).map(list=>{
+    const cnt={};list.forEach(p=>{cnt[p.street]=(cnt[p.street]||0)+1});
+    const caps=x=>(x.match(/[A-ZÀ-Ý]/g)||[]).length;
+    const name=pretty(Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||caps(b)-caps(a)||a.length-b.length)[0]||'Sem rua');
+    const cp=list.find(p=>p.cep)?.cep.slice(0,5)||'';
+    const key=(normStreet(name)||name)+(cp?'|'+cp:'');
+    const stops={};
+    list.forEach(p=>{const sk=key+'|'+(p.num?p.numN:'sn:'+normStreet(p.raw));(stops[sk]=stops[sk]||{k:sk,num:p.num,numN:p.numN,pk:[]}).pk.push(p.id);p.sk=sk;p.key=key});
+    return{key,name,city:list[0].city,ceps:[...new Set(list.map(p=>p.cep).filter(Boolean))],stops:Object.values(stops)};
+  });
+  S={file:fileName,at:Date.now(),pk,streets,order:[],scanned:{},done:{},locked:false};
+  S.order=defaultOrder(streets.map(s=>s.key));
+}
+const SK=()=>Object.fromEntries(S.streets.map(s=>[s.key,s]));
+const cepN=s=>{const v=s.ceps.map(Number).filter(Boolean);return v.length?Math.min(...v):1e9};
+function rankOf(s){if(M.rank[s.key]!=null)return M.rank[s.key];for(const c of s.ceps)if(M.rank['c:'+c]!=null)return M.rank['c:'+c];return null}
+function attach(known,unknown){
+  if(!known.length)return[...unknown].sort((a,b)=>cepN(a)-cepN(b));
+  const b=new Map(known.map(s=>[s,[]]));
+  [...unknown].sort((a,c)=>cepN(a)-cepN(c)).forEach(s=>{let best=known[0],bd=Infinity;known.forEach(k=>{const d=Math.abs(cepN(k)-cepN(s));if(d<bd){bd=d;best=k}});b.get(best).push(s)});
+  return known.flatMap(k=>[k,...b.get(k)]);
+}
+function defaultOrder(keys){
+  const m=SK();const all=keys.map(k=>m[k]);
+  const known=all.filter(s=>rankOf(s)!=null).sort((a,b)=>rankOf(a)-rankOf(b));
+  return attach(known,all.filter(s=>rankOf(s)==null)).map(s=>s.key);
+}
+function saveRanks(){const m=SK();S.order.forEach((k,i)=>{M.rank[k]=i*10;m[k].ceps.forEach(c=>{M.rank['c:'+c]=i*10})});save()}
+const dirOf=s=>M.dir[s.key]||1;
+const FULL={rua:'Rua',avenida:'Avenida',travessa:'Travessa',alameda:'Alameda',estrada:'Estrada',praca:'Praça',passagem:'Passagem',viela:'Viela'};
+function pretty(n){const w=n.split(' ').filter(Boolean);const t=low(w[0]||'');if(TYPES[t])w[0]=FULL[TYPES[t]];return w.map((x,i)=>i&&CONN.has(x.toLowerCase())?x.toLowerCase():(x===x.toLowerCase()||x===x.toUpperCase())&&!/^[IVX]+$/.test(x)?x.charAt(0).toUpperCase()+x.slice(1).toLowerCase():x).join(' ')}
+
+let NUM={},PK={},ORD=[];
+function compute(){
+  NUM={};PK={};ORD=[];let n=0;const m=SK();
+  S.pk.forEach(p=>{PK[p.id]=p});
+  S.order.forEach(k=>{const s=m[k];const d=dirOf(s);
+    const st=[...s.stops].sort((a,b)=>(a.numN===1e9)-(b.numN===1e9)||d*(a.numN-b.numN));
+    st.forEach(x=>{NUM[x.k]=++n});ORD.push({s,st});
+  });
+}
+
+/* ---------- tela ---------- */
+let view='rota';
+function show(v){
+  view=v;const has=!!S;
+  $('#vImport').classList.toggle('hide',has);
+  $('#tabs').classList.toggle('hide',!has);
+  $('#vRota').classList.toggle('hide',!has||v!=='rota');
+  $('#vBipar').classList.toggle('hide',!has||v!=='bipar');
+  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));
+  if(v!=='bipar')stopCam();
+  if(has){render();if(v==='bipar')renderHist()}
+}
+function progress(){
+  const t=S?S.pk.length:0,b=S?Object.keys(S.scanned).length:0;
+  $('#barFill').style.width=t?(b/t*100)+'%':'0';
+  $('#meta').textContent=S?`${S.file} · bipados ${b} de ${t}`:'Planilha → rota → bipagem';
+}
+function mapsUrl(p){const q=`${p.street} ${p.num||''}, ${p.area?p.area+', ':''}${p.city||''}${p.cep?' - '+p.cep:''}`;return{g:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q),w:'https://waze.com/ul?navigate=yes&q='+encodeURIComponent(q)}}
+function render(){
+  compute();progress();
+  const q=low($('#q').value||'');
+  const stopsTot=ORD.reduce((a,o)=>a+o.st.length,0);
+  const done=Object.keys(S.done).length;
+  $('#sum').innerHTML=[[S.pk.length,'pacotes'],[stopsTot,'paradas'],[S.streets.length,'ruas'],[done,'entregues']].map(([v,l])=>`<div class="k"><b>${v}</b>${l}</div>`).join('');
+  $('#streets').innerHTML=ORD.map(({s,st},i)=>{
+    const lis=st.map(x=>{
+      const ps=x.pk.map(id=>PK[id]);const p=ps[0];
+      const hay=low(s.name+' '+(x.num||'')+' '+ps.map(z=>z.id+' '+z.compl).join(' '));
+      if(q&&!hay.includes(q))return'';
+      const sc=ps.filter(z=>S.scanned[z.id]).length;
+      const comp=[...new Set(ps.map(z=>z.compl).filter(Boolean))].join(' · ');
+      const u=mapsUrl(p);
+      return`<li class="stop${S.done[x.k]?' done':''}"><span class="n">${NUM[x.k]}</span><div class="i"><b>${esc(x.num||'s/nº')}</b>${ps.length>1?`<span class="tag">${ps.length} pacotes</span>`:''}${sc?`<span class="tag ok">${sc} bipado${sc>1?'s':''}</span>`:''}<span>${esc(comp||'—')}</span><span>${ps.map(z=>esc(z.id)).join(', ')}</span></div><div class="go"><a class="btn" href="${esc(u.g)}" target="_blank" rel="noopener">Maps</a><a class="btn" href="${esc(u.w)}" target="_blank" rel="noopener">Waze</a><button data-a="done" data-k="${esc(x.k)}">${S.done[x.k]?'Desfazer':'Entregue'}</button></div></li>`;
+    }).join('');
+    if(q&&!lis)return'';
+    const d=dirOf(s);
+    return`<section class="street"><header><h3>${esc(s.name)}<small>${st.length} parada${st.length>1?'s':''} · nº ${d>0?'menor → maior':'maior → menor'}${s.ceps.length?' · CEP '+esc(s.ceps.map(c=>c.replace(/(\d{5})(\d{3})/,'$1-$2')).join(', ')):''}</small></h3><div class="ctl"><button data-a="up" data-k="${esc(s.key)}" aria-label="Subir rua" ${i?'':'disabled'}>▲</button><button data-a="down" data-k="${esc(s.key)}" aria-label="Descer rua" ${i<ORD.length-1?'':'disabled'}>▼</button><button data-a="flip" data-k="${esc(s.key)}" aria-label="Inverter sentido da rua">⇅</button></div></header><ol>${lis}</ol></section>`;
+  }).join('')||'<p class="note">Nada encontrado.</p>';
+}
+
+/* ---------- diálogo ---------- */
+function ask(text,{ok='Continuar',no='Cancelar',area=null}={}){
+  return new Promise(res=>{
+    $('#dlgT').textContent=text;$('#dlgOk').textContent=ok;$('#dlgNo').textContent=no;$('#dlgNo').classList.toggle('hide',!no);
+    const x=$('#dlgX');x.classList.toggle('hide',area==null);if(area!=null){x.value=area}
+    $('#dlg').classList.remove('hide');if(area!=null){x.focus();x.select()}
+    const end=v=>{$('#dlg').classList.add('hide');$('#dlgOk').onclick=$('#dlgNo').onclick=null;res(v)};
+    $('#dlgOk').onclick=()=>end(true);$('#dlgNo').onclick=()=>end(false);
+  });
+}
+async function canReorder(){
+  if(!S.locked)return true;
+  return ask('Você já bipou pacotes. Mudar a ordem muda os números das paradas, e os números já escritos nos pacotes ficariam errados. Mudar mesmo assim?',{ok:'Mudar'});
+}
+function rMsg(t){$('#rMsg').innerHTML=t?`<div class="msg">${esc(t)}</div>`:''}
+
+/* ---------- ações da rota ---------- */
+$('#streets').addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const a=b.dataset.a,k=b.dataset.k;
+  if(a==='done'){if(S.done[k])delete S.done[k];else S.done[k]=Date.now();save();render();return}
+  if(!(await canReorder()))return;
+  if(a==='flip'){M.dir[k]=-dirOf({key:k});save();render();return}
+  const i=S.order.indexOf(k),j=a==='up'?i-1:i+1;
+  if(j<0||j>=S.order.length)return;
+  [S.order[i],S.order[j]]=[S.order[j],S.order[i]];saveRanks();render();
+  const el=[...document.querySelectorAll('#streets .street')][j];if(el)el.scrollIntoView({block:'nearest'});
+});
+$('#q').addEventListener('input',()=>render());
+$('#bNova').addEventListener('click',async()=>{
+  if(!(await ask('Começar com uma nova planilha? A rota de hoje será apagada deste aparelho. A ordem das ruas que você ajustou continua guardada.',{ok:'Nova planilha'})))return;
+  S=null;save();try{localStorage.removeItem('rota.v1')}catch(e){}
+  $('#file').value='';$('#impMsg').textContent='A planilha fica só neste aparelho.';$('#mapBox').classList.add('hide');show('rota');
+});
+$('#bCopy').addEventListener('click',async()=>{
+  compute();
+  const txt=ORD.flatMap(({s,st})=>st.map(x=>{const ps=x.pk.map(id=>PK[id]);return`${NUM[x.k]}. ${s.name}, ${x.num||'s/nº'}${ps[0].compl?' ('+ps[0].compl+')':''}${ps.length>1?' — '+ps.length+' pacotes':''}`})).join('\n');
+  try{await navigator.clipboard.writeText(txt);rMsg('Lista copiada. Cole no WhatsApp ou nas notas.')}
+  catch(e){await ask('Copie a lista abaixo:',{ok:'Fechar',no:null,area:txt})}
+});
+
+/* ---------- ordenar pelo mapa ---------- */
+const dist=(a,b)=>{const x=(b.lon-a.lon)*Math.cos((a.lat+b.lat)*Math.PI/360),y=b.lat-a.lat;return Math.sqrt(x*x+y*y)};
+function route(start,pts){
+  const rem=[...pts],P=[start];let cur=start;
+  while(rem.length){let bi=0,bd=Infinity;rem.forEach((p,i)=>{const d=dist(cur,p);if(d<bd){bd=d;bi=i}});cur=rem.splice(bi,1)[0];P.push(cur)}
+  let imp=true,it=0;
+  while(imp&&it++<60){imp=false;
+    for(let i=1;i<P.length-1;i++)for(let j=i+1;j<P.length;j++){
+      const a=P[i-1],b=P[i],c=P[j],d=P[j+1];
+      const bef=dist(a,b)+(d?dist(c,d):0),aft=dist(a,c)+(d?dist(b,d):0);
+      if(aft<bef-1e-12){P.splice(i,j-i+1,...P.slice(i,j+1).reverse());imp=true}
+    }}
+  return P.slice(1);
+}
+async function geocode(s){
+  const base='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&';
+  const tries=[`street=${encodeURIComponent(s.name)}&city=${encodeURIComponent(s.city||'')}`];
+  if(s.ceps[0])tries.push(`postalcode=${s.ceps[0].replace(/(\d{5})(\d{3})/,'$1-$2')}`);
+  for(const q of tries){
+    const r=await fetch(base+q,{headers:{'Accept-Language':'pt-BR'}});
+    const j=await r.json();if(j&&j[0])return{lat:+j[0].lat,lon:+j[0].lon};
+    await sleep(1100);
+  }
+  return null;
+}
+function here(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude}),()=>res(null),{timeout:8000,maximumAge:60000})})}
+$('#bMapa').addEventListener('click',async()=>{
+  if(!(await canReorder()))return;
+  const btn=$('#bMapa');btn.disabled=true;
+  try{
+    const todo=S.streets.filter(s=>!M.geo[s.key]);
+    for(let i=0;i<todo.length;i++){
+      rMsg(`Localizando ruas no mapa: ${i+1} de ${todo.length}…`);
+      const g=await geocode(todo[i]);if(g)M.geo[todo[i].key]=g;save();await sleep(1100);
+    }
+    rMsg('Pegando sua localização para começar pela rua mais perto…');
+    const m=SK();
+    const withG=S.streets.filter(s=>M.geo[s.key]).map(s=>({k:s.key,...M.geo[s.key]}));
+    if(!withG.length){rMsg('Não achei as ruas no mapa. A ordem continua como estava.');return}
+    const first=withG.find(p=>p.k===S.order[0])||withG[0];
+    const start=(await here())||first;
+    const path=route(start,withG).map(p=>m[p.k]);
+    const miss=S.streets.filter(s=>!M.geo[s.key]);
+    S.order=attach(path,miss).map(s=>s.key);saveRanks();render();
+    rMsg(`Ruas ordenadas pelo mapa${miss.length?` (${miss.length} não foram achadas e ficaram perto do CEP mais parecido)`:''}. Confira e ajuste com ▲▼ se precisar.`);
+  }catch(e){
+    rMsg('Daqui não consigo acessar o mapa. Na versão instalada no seu site isso funciona. Por enquanto, ajuste a ordem das ruas com ▲▼; o app lembra para os próximos dias.');
+  }finally{btn.disabled=false}
+});
+
+/* ---------- importar ---------- */
+const PATS={id:[/^waybill/i,/rastreio/i,/tracking/i,/c[oó]digo/i,/awb/i,/pedido/i],addr:[/consigneeaddress/i,/endere/i,/address/i,/logradouro/i],cep:[/zip/i,/^cep/i,/cep/i,/postal/i],area:[/consigneearea/i,/bairro/i,/district/i,/area/i],city:[/consigneecity/i,/cidade/i,/munic/i,/city/i]};
+const LBL={id:'Código do pacote (o que é bipado)',addr:'Endereço',cep:'CEP',area:'Bairro',city:'Cidade'};
+let ROWS=null,HEAD=null,FNAME='';
+$('#file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  $('#impMsg').textContent='Lendo planilha…';
+  try{
+    if(!window.XLSX)throw new Error('lib');
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    const ws=wb.Sheets[wb.SheetNames[0]];
+    ROWS=XLSX.utils.sheet_to_json(ws,{raw:true,defval:''});
+    HEAD=ROWS.length?Object.keys(ROWS[0]):[];FNAME=f.name.replace(/\.[^.]+$/,'');
+    if(!ROWS.length)throw new Error('vazia');
+    const map={};for(const k in PATS){map[k]=HEAD.find(h=>PATS[k].some(r=>r.test(h)))||''}
+    if(map.id&&map.addr){finishImport(map)}else{mapForm(map)}
+  }catch(err){$('#impMsg').textContent=err.message==='vazia'?'A planilha está vazia.':'Não consegui ler esse arquivo. Confira se é .xlsx ou .csv.'}
+});
+function mapForm(map){
+  $('#impMsg').textContent='Não reconheci todas as colunas. Escolha abaixo:';
+  const opts=k=>['<option value="">(nenhuma)</option>',...HEAD.map(h=>`<option ${h===map[k]?'selected':''}>${esc(h)}</option>`)].join('');
+  $('#mapBox').innerHTML=Object.keys(LBL).map(k=>`<label>${LBL[k]}<select id="m_${k}">${opts(k)}</select></label>`).join('')+'<button class="pri" id="mapGo">Montar rota</button>';
+  $('#mapBox').classList.remove('hide');
+  $('#mapGo').onclick=()=>{const m={};for(const k in LBL)m[k]=$('#m_'+k).value;if(!m.id||!m.addr){$('#impMsg').textContent='Escolha pelo menos o código e o endereço.';return}finishImport(m)};
+}
+function finishImport(map){
+  build(ROWS,map,FNAME);save();$('#mapBox').classList.add('hide');show('rota');
+  const known=S.streets.filter(s=>rankOf(s)!=null).length;
+  rMsg(known?`Usei a ordem que você já tinha ajustado para ${known} rua${known>1?'s':''}. As novas entraram perto do CEP mais parecido.`:'Ruas na ordem do CEP. Toque em "Ordenar ruas pelo mapa" ou ajuste com ▲▼ — o app lembra para os próximos dias.');
+}
+
+/* ---------- bipagem ---------- */
+let ac=null;
+function beep(kind){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=kind==='ok'?1250:kind==='dup'?650:240;g.gain.value=.18;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+(kind==='ok'?.12:.4))}catch(e){}if(navigator.vibrate)navigator.vibrate(kind==='ok'?60:[80,60,80])}
+const HIST=[];
+function sMsg(t){$('#sMsg').innerHTML=t?`<div class="msg">${esc(t)}</div>`:''}
+function onScan(raw){
+  const code=String(raw).trim().toUpperCase().replace(/\s+/g,'');
+  let p=PK[code];
+  if(!p&&code.length<=26)p=S.pk.find(z=>z.id.length>=8&&code.includes(z.id));
+  if(!p)return false;
+  const dup=!!S.scanned[p.id];
+  if(!dup){S.scanned[p.id]=Date.now();S.locked=true;save()}
+  const s=SK()[p.key],st=s.stops.find(x=>x.k===p.sk),n=NUM[p.sk];
+  const pos=st.pk.indexOf(p.id)+1,sc=st.pk.filter(id=>S.scanned[id]).length;
+  const r=$('#res');r.className='res '+(dup?'dup':'ok');
+  r.innerHTML=`<div class="big">${n}</div><div class="ad">${esc(s.name)}, ${esc(p.num||'s/nº')}</div><div class="sub">${dup?'Esse pacote já tinha sido bipado. ':''}${st.pk.length>1?`Pacote ${pos} de ${st.pk.length} nesta parada (${sc} bipado${sc>1?'s':''}). `:''}${esc(p.compl)}</div><div class="sub">Código ${esc(p.id)}</div><div style="display:flex;gap:8px;justify-content:center;margin-top:8px"><a class="btn" href="${esc(mapsUrl(p).w)}" target="_blank" rel="noopener">Abrir no Waze</a><a class="btn" href="${esc(mapsUrl(p).g)}" target="_blank" rel="noopener">Maps</a></div>`;
+  beep(dup?'dup':'ok');
+  HIST.unshift({n,t:`${s.name}, ${p.num||'s/nº'}`,id:p.id,dup});if(HIST.length>8)HIST.pop();
+  renderHist();progress();sMsg('');
+  return true;
+}
+function notFound(code){
+  const r=$('#res');r.className='res bad';
+  r.innerHTML=`<div class="big">?</div><div class="ad">Não está na planilha</div><div class="sub">Código lido: ${esc(String(code).slice(0,40))}</div><div class="sub">Se a etiqueta tem vários códigos, mire no que tem o número do pacote.</div>`;
+  beep('bad');
+}
+function renderHist(){
+  const b=Object.keys(S.scanned).length;
+  $('#hist').innerHTML=`<h3>Bipados ${b} de ${S.pk.length}</h3>`+HIST.map(h=>`<div><b>${h.n}</b><span>${esc(h.t)}${h.dup?' (repetido)':''}<br><small class="note">${esc(h.id)}</small></span></div>`).join('');
+}
+function hints(){
+  const h=new Map();
+  h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128,ZXing.BarcodeFormat.CODE_39,ZXing.BarcodeFormat.CODE_93,ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.DATA_MATRIX]);
+  h.set(ZXing.DecodeHintType.TRY_HARDER,true);return h;
+}
+let reader=null,last={t:'',at:0};
+async function startCam(){
+  if(!window.ZXing){sMsg('O leitor de código não carregou. Confira a internet e abra de novo.');return}
+  try{
+    reader=new ZXing.BrowserMultiFormatReader(hints(),200);
+    $('#camBox').classList.remove('hide');$('#bCam').textContent='Parar câmera';
+    sMsg('Aponte para o código de barras do pacote.');
+    await reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}},$('#video'),res=>{
+      if(!res)return;const t=res.getText(),now=Date.now();
+      if(t===last.t&&now-last.at<4000)return;last={t,at:now};
+      if(!onScan(t))sMsg('Li outro código da etiqueta ('+t.slice(0,18)+'…). Mire no código do número do pacote.');
+    });
+    try{wl=await navigator.wakeLock?.request('screen')}catch(e){}
+  }catch(e){
+    stopCam();
+    sMsg('A câmera ao vivo não abriu aqui. Use "Tirar foto da etiqueta" ou digite os números. Na versão instalada no seu site a câmera ao vivo funciona.');
+  }
+}
+let wl=null;
+function stopCam(){try{reader&&reader.reset()}catch(e){}reader=null;$('#camBox').classList.add('hide');$('#bCam').textContent='Câmera ao vivo';try{wl&&wl.release()}catch(e){}wl=null}
+$('#bCam').addEventListener('click',()=>{beep&&(ac=ac||new(window.AudioContext||window.webkitAudioContext)());reader?stopCam():startCam()});
+
+async function decodePhoto(file){
+  const img=await createImageBitmap(file,{imageOrientation:'from-image'}).catch(()=>createImageBitmap(file));
+  const W=img.width<1400?Math.round(img.width*2):Math.min(2000,img.width),sc=W/img.width,H=Math.round(img.height*sc);
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;cv.getContext('2d').drawImage(img,0,0,W,H);
+  const rd=new ZXing.MultiFormatReader();rd.setHints(hints());
+  const found=[];
+  const tryC=c=>{try{const r=rd.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c))));const t=r.getText();if(!found.includes(t))found.push(t)}catch(e){}};
+  const hit=()=>found.find(t=>{const c=t.trim().toUpperCase().replace(/\s+/g,'');return PK[c]||(c.length<=26&&S.pk.some(z=>z.id.length>=8&&c.includes(z.id)))});
+  const crop=(src,x,y,w,h,rot)=>{const c=document.createElement('canvas');c.width=rot?h:w;c.height=rot?w:h;const g=c.getContext('2d');if(rot){g.translate(h,0);g.rotate(Math.PI/2)}g.drawImage(src,x,y,w,h,0,0,w,h);return c};
+  const rotC=(src,deg)=>{const r=deg*Math.PI/180,c=document.createElement('canvas');c.width=src.width;c.height=src.height;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.translate(c.width/2,c.height/2);g.rotate(r);g.drawImage(src,-src.width/2,-src.height/2);return c};
+  for(const d of[0,-5,5,-10,10]){tryC(d?rotC(cv,d):cv);if(hit())return{t:hit(),found};await sleep(0)}
+  for(const rot of[false,true]){
+    const base=rot?crop(cv,0,0,W,H,true):cv,BW=base.width,BH=base.height;
+    for(const[fw,fh]of[[.5,.25],[.7,.35],[.4,.18]]){
+      const tw=Math.round(BW*fw),th=Math.round(BH*fh);
+      for(let y=0;y+th<=BH+1;y+=Math.max(8,Math.round(th/2)))for(let x=0;x+tw<=BW+1;x+=Math.max(8,Math.round(tw/2))){
+        tryC(crop(base,x,y,Math.min(tw,BW-x),Math.min(th,BH-y),false));if(hit())return{t:hit(),found};
+      }
+      await sleep(0);
+    }
+  }
+  return{t:null,found};
+}
+$('#photo').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  if(!window.ZXing){sMsg('O leitor de código não carregou. Confira a internet e abra de novo.');return}
+  sMsg('Lendo a foto…');
+  try{const r=await decodePhoto(f);
+    if(r.t){onScan(r.t)}
+    else if(r.found.length){notFound(r.found[0]);sMsg('Li '+r.found.length+' código(s), mas nenhum é da planilha. Tente de novo mais perto do código do pacote, ou digite os números.')}
+    else{sMsg('Não consegui ler o código. Chegue mais perto, com a etiqueta reta e sem reflexo, ou digite os últimos números.')}
+  }catch(err){sMsg('Não consegui abrir a foto. Tente de novo.')}
+});
+$('#man').addEventListener('input',e=>{
+  const v=e.target.value.trim().toUpperCase();
+  if(v.length<3){$('#hits').innerHTML='';return}
+  const hs=S.pk.filter(p=>p.id.endsWith(v)).concat(S.pk.filter(p=>!p.id.endsWith(v)&&p.id.includes(v))).slice(0,8);
+  $('#hits').innerHTML=hs.length?hs.map(p=>`<button data-id="${esc(p.id)}"><span>${esc(p.id)}</span><span>${esc(p.street)}, ${esc(p.num||'s/nº')}</span></button>`).join(''):'<p class="note">Nenhum pacote com esses números.</p>';
+});
+$('#hits').addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(!b)return;onScan(b.dataset.id);$('#man').value='';$('#hits').innerHTML='';window.scrollTo({top:0,behavior:'smooth'})});
+$('#man').addEventListener('keydown',e=>{if(e.key==='Enter'){const v=e.target.value.trim();if(v.length>=8){if(!onScan(v))notFound(v);e.target.value='';$('#hits').innerHTML=''}}});
+
+/* leitor bluetooth (funciona como teclado): digita o código + Enter */
+let kb='',kbT=0;
+document.addEventListener('keydown',e=>{
+  if(view!=='bipar'||!S||e.target.matches('input,textarea,select'))return;
+  const now=Date.now();if(now-kbT>80)kb='';kbT=now;
+  if(e.key==='Enter'){if(kb.length>=8&&!onScan(kb))notFound(kb);kb='';return}
+  if(e.key.length===1)kb+=e.key;
+});
+
+document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>show(b.dataset.v)));
+show('rota');
+}
+</script>
+</body>
+</html>
